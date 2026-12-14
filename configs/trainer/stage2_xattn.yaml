@@ -1,28 +1,30 @@
-# Stage 2: joint encoder fine-tune (LLRD) + decoder LoRA (self+cross attention),
-# with a cross-attention KL term that regularizes which encoder positions the
-# decoder attends to. Gradients flow to the LoRA cross-attention parameters.
+# Stage 2: joint encoder fine-tune (full, with layer-wise LR decay) + decoder LoRA
+# (self + cross attention), with a light single-layer feature anchor that keeps the
+# encoder from drifting during joint adaptation. This is the recipe used to train
+# the released Stage-2 checkpoint (transcription/s2_laser.ckpt).
 
 # Loss weights
-w_feat: 0.0        # No feature distillation — CE + xattn is the signal
-w_kd: 0.0          # Disabled — CE is sufficient (KD causes mode collapse in S2)
-w_task: 1.0        # CE — primary objective
-w_xattn: 0.0         # MSE on wv (weak — replaced by xattn_kl)
-w_xattn_kl: 0.1     # KL on softmax(QK^T) maps — forces decoder to attend to same encoder positions
-xattn_kl_blocks: [8, 9, 10, 11]
+w_feat: 0.1        # Light final-layer MSE anchor — prevents encoder drift in joint training
+w_kd: 0.0          # Disabled — CE is sufficient (KD logits cause mode collapse in S2)
+w_task: 1.0        # Cross-entropy through the decoder — primary objective
+w_contra: 0.0
+w_ctc: 0.0
 
-# Distillation
+# Distillation (single final-layer, layer-normalized MSE anchor)
 distillation_mode: "single"
+use_layer_norm: true
+mse_weight: 1.0
 cache_distillation_mode: "multi_layer"
-use_layer_norm: false
 
 # Encoder: full fine-tune with layer-wise LR decay
+freeze_encoder: false
 use_llrd: true
 llrd_decay: 0.85
-lr: 1e-5           # Encoder LR (upper layers get full 1e-5; stem gets 1e-5 * 0.85^12)
+lr: 1e-5           # Encoder LR (upper blocks get full 1e-5; stem gets 1e-5 * 0.85^12)
 decoder_lr: 5e-5   # Decoder LoRA LR
 
 # Training settings
-max_epochs: 50
+max_epochs: 60
 accumulate_grad_batches: 4
 gradient_clip_val: 1.0
 weight_decay: 0.01
@@ -30,7 +32,7 @@ warmup_steps: 500
 precision: "bf16-mixed"
 
 # Multi-GPU
-devices: 3
+devices: 2
 strategy: "ddp"
 
 # EMA
@@ -44,7 +46,13 @@ mode: "min"
 ckpt_path: null
 encoder_ckpt_path: null
 
-# LoRA: self + cross attention
+# KD warmup (unused; w_kd = 0)
+kd_warmup_steps: 1000
+kd_warmup_start: 0.05
+ctc_warmup_steps: 0
+ctc_warmup_start: 0.0
+
+# LoRA: self + cross attention, rank 32 (plain LoRA, not DoRA)
 lora_rank: 32
 use_dora: false
 lora_target_self_attn: true
